@@ -1,0 +1,39 @@
+services:
+  sensor-container:
+    build:
+      context: ./sensor-container
+      dockerfile: Dockerfile
+    container_name: sensor-container
+    restart: unless-stopped
+    volumes:
+      - /dev/shm:/dev/shm
+    devices:
+      - /dev/i2c-1:/dev/i2c-1
+      - /dev/gpiomem:/dev/gpiomem
+
+  display-container:
+    build:
+      context: ./display-container
+      dockerfile: Dockerfile
+    container_name: display-container
+    restart: unless-stopped
+    depends_on:
+      - sensor-container
+    volumes:
+      - /dev/shm:/dev/shm
+    devices:
+      - /dev/i2c-1:/dev/i2c-1
+
+  led-container:
+    build:
+      context: ./led-container
+      dockerfile: Dockerfile
+    container_name: led-container
+    restart: unless-stopped
+    depends_on:
+      - sensor-container
+    volumes:
+      - /dev/shm:/dev/shm
+    devices:
+      - /dev/spidev0.0:/dev/spidev0.0
+      - /dev/gpiomem:/dev/gpiomem
