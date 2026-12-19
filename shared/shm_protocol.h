@@ -3,70 +3,55 @@
 
 #include <stdint.h>
 
-#define RPI5_SHM_PATH "/dev/shm/rpi_sensor_shm"
-#define RPI5_SHM_MAGIC 0x52504935u /* "RPI5" */
+/* 共有メモリの識別子（"RPI5"）とプロトコルバージョン */
+#define RPI5_SHM_MAGIC   0x52504935u
 #define RPI5_SHM_VERSION 1u
-#define RPI5_SHM_TOTAL_SIZE 548u
 
-#pragma pack(push, 1)
-
-/* 16 bytes */
+/* 共有メモリ先頭ヘッダ（24バイト） */
 typedef struct {
-    uint32_t magic;        /* 0..3:   マジックナンバー */
-    uint16_t version;      /* 4..5:   プロトコルバージョン */
-    uint16_t flags;        /* 6..7:   状態フラグ */
-    uint64_t timestamp_us; /* 8..15:  更新タイムスタンプ (us) - ポーリング監視用 */
+    uint32_t magic;        /* マジックナンバー */
+    uint32_t version;      /* プロトコルバージョン */
+    uint32_t seq;          /* 更新シーケンス番号 */
+    uint32_t reserved;     /* アライメント調整用予約領域 */
+    uint64_t timestamp_ms; /* 更新時刻（ミリ秒） */
 } ShmHeader;
 
-/* 32 bytes (BME280 計測値) */
+/* BME280 などの計測データ領域（256バイト） */
 typedef struct {
-    float temperature_c;   /* 0..3:   温度 [℃] */
-    float humidity_rh;     /* 4..7:   湿度 [%RH] */
-    float pressure_hpa;    /* 8..11:  気圧 [hPa] */
-    uint32_t sample_seq;   /* 12..15: サンプル連番 */
-    uint64_t updated_us;   /* 16..23: センサー更新時刻 (us) */
-    uint8_t valid;         /* 24:     有効フラグ (1=有効, 0=無効) */
-    uint8_t pad[7];        /* 25..31: パディング */
+    float temperature_c;   /* 温度 [℃] */
+    float humidity_pct;    /* 湿度 [%RH] */
+    float pressure_hpa;    /* 気圧 [hPa] */
+    uint8_t reserved[244]; /* 将来拡張用の予約領域 */
 } SensorData;
 
-/* 16 bytes (WS2812B 制御状態) */
+/* WS2812B 制御状態領域（128バイト） */
 typedef struct {
-    uint8_t mode;          /* 0:      点灯モード */
-    uint8_t brightness;    /* 1:      輝度 (0..255) */
-    uint8_t r;             /* 2:      赤 */
-    uint8_t g;             /* 3:      緑 */
-    uint8_t b;             /* 4:      青 */
-    uint8_t led_count;     /* 5:      対象LED数 */
-    uint16_t reserved16;   /* 6..7:   予約 */
-    uint64_t updated_us;   /* 8..15:  LED状態更新時刻 (us) */
+    uint8_t r;             /* 赤輝度 */
+    uint8_t g;             /* 緑輝度 */
+    uint8_t b;             /* 青輝度 */
+    uint8_t mode;          /* 点灯モード */
+    uint8_t reserved[124]; /* 将来拡張用の予約領域 */
 } LedData;
 
-/* 16 bytes (GPIO16 タクトスイッチ状態) */
+/* GPIO16 タクトスイッチ状態領域（140バイト） */
 typedef struct {
-    uint8_t pressed;       /* 0:      現在の押下状態 (1=押下中, 0=非押下) */
-    uint8_t event_edge;    /* 1:      エッジイベント (1=押下立下り等) */
-    uint16_t press_count;  /* 2..3:   押下カウンタ */
-    uint32_t reserved32;   /* 4..7:   予約 */
-    uint64_t updated_us;   /* 8..15:  スイッチ更新時刻 (us) */
+    uint8_t pressed;       /* 押下状態（0: 未押下, 1: 押下） */
+    uint8_t reserved[139]; /* 将来拡張用の予約領域 */
 } SwitchData;
 
-/* 合計 548 bytes 固定レイアウト */
+/* 3コンテナ間で共有する全体構造体（8バイト境界パディング込みで 552バイト） */
 typedef struct {
-    ShmHeader header;      /* 16 bytes */
-    SensorData sensor;     /* 32 bytes */
-    LedData led;           /* 16 bytes */
-    SwitchData sw;         /* 16 bytes */
-    uint8_t reserved[468]; /* 468 bytes (16 + 32 + 16 + 16 + 468 = 548) */
+    ShmHeader  header;      /* 24バイト（オフセット 0） */
+    SensorData sensor;      /* 256バイト（オフセット 24） */
+    LedData    led;         /* 128バイト（オフセット 280） */
+    SwitchData switch_data; /* 140バイト（オフセット 408） */
 } RpiSensorShm;
 
-#pragma pack(pop)
-
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(sizeof(ShmHeader) == 16u, "ShmHeader must be 16 bytes");
-_Static_assert(sizeof(SensorData) == 32u, "SensorData must be 32 bytes");
-_Static_assert(sizeof(LedData) == 16u, "LedData must be 16 bytes");
-_Static_assert(sizeof(SwitchData) == 16u, "SwitchData must be 16 bytes");
-_Static_assert(sizeof(RpiSensorShm) == RPI5_SHM_TOTAL_SIZE, "RpiSensorShm must be 548 bytes");
-#endif
+/* ビルド時に各構造体および全体サイズを厳密検証 */
+_Static_assert(sizeof(ShmHeader) == 24, "ShmHeader must be 24 bytes");
+_Static_assert(sizeof(SensorData) == 256, "SensorData must be 256 bytes");
+_Static_assert(sizeof(LedData) == 128, "LedData must be 128 bytes");
+_Static_assert(sizeof(SwitchData) == 140, "SwitchData must be 140 bytes");
+_Static_assert(sizeof(RpiSensorShm) == 552, "RpiSensorShm must be 552 bytes");
 
 #endif /* RPI5_SHM_PROTOCOL_H */
