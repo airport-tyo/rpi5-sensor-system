@@ -29,6 +29,7 @@ services:
       - sensor-container
     volumes:
       - /dev/shm:/dev/shm
-    # GPIO10 (WS2812B) 制御方式が確定したら devices / privileged を追加
+    devices:
+      - "/dev/spidev0.0:/dev/spidev0.0"
     restart: unless-stopped
   
