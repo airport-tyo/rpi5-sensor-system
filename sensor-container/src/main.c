@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/i2c-dev.h>
+#include <linux/gpio.h>
 #include <math.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -34,6 +35,50 @@ static uint64_t now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+/* GPIO16 入力ハンドルの初期化（内蔵プルアップ想定・押下時 LOW） */
+static int gpio16_open(int *chip_fd_out, int *line_fd_out) {
+    static const char *chips[] = { "/dev/gpiochip4", "/dev/gpiochip0" };
+    int chip_fd = -1;
+
+    for (size_t i = 0; i < sizeof(chips) / sizeof(chips[0]); i++) {
+        chip_fd = open(chips[i], O_RDONLY);
+        if (chip_fd >= 0) {
+            break;
+        }
+    }
+    if (chip_fd < 0) {
+        perror("open gpiochip");
+        return -1;
+    }
+
+    struct gpiohandle_request req = {0};
+    req.lineoffsets[0] = 16;
+    req.flags = GPIOHANDLE_REQUEST_INPUT | GPIOHANDLE_REQUEST_BIAS_PULL_UP;
+    req.lines = 1;
+    snprintf(req.consumer_label, sizeof(req.consumer_label), "rpi5-sensor-sw16");
+
+    if (ioctl(chip_fd, GPIO_GET_LINEHANDLE_IOCTL, &req) < 0) {
+        perror("GPIO_GET_LINEHANDLE_IOCTL");
+        close(chip_fd);
+        return -1;
+    }
+
+    *chip_fd_out = chip_fd;
+    *line_fd_out = req.fd;
+    return 0;
+}
+
+/* 現在の押下状態を返す（押下中: 1, 非押下: 0, 失敗時: -1） */
+static int gpio16_read_pressed(int line_fd) {
+    struct gpiohandle_data data = {0};
+    if (ioctl(line_fd, GPIOHANDLE_GET_LINE_VALUES_IOCTL, &data) < 0) {
+        perror("GPIOHANDLE_GET_LINE_VALUES_IOCTL");
+        return -1;
+    }
+    /* プルアップ構成のため、論理 0 を押下と判定 */
+    return (data.values[0] == 0) ? 1 : 0;
 }
 
 /* I2C レジスタへ 1 バイト書き込む */
